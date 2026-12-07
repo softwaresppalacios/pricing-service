@@ -86,6 +86,7 @@ public class PricingEngine {
       .vehicleType(uniqueCode(tenantId, name))
       .displayName(name)
       .category(category)
+      .requiresPlate(request.requiresPlate() == null || request.requiresPlate())
       .pricingModel(request.pricingModel())
       .flatAmount(scale(request.flatAmount()))
       .hourlyAmount(scale(request.hourlyAmount()))
@@ -141,6 +142,7 @@ public class PricingEngine {
     if (!BASE_TYPES.contains(normalizedVehicleType) && request.category() != null && !request.category().isBlank()) {
       rule.setCategory(category(request.category()));
     }
+    if (request.requiresPlate() != null) rule.setRequiresPlate(request.requiresPlate());
     rule.setVehicleType(normalizedVehicleType);
     rule.setDisplayName(request.displayName());
     rule.setPricingModel(request.pricingModel());
@@ -166,6 +168,11 @@ public class PricingEngine {
   /** Categoria de los tipos basicos: moto y bicicleta usan espacios de moto; carro y carga, de carro. */
   static String baseCategory(String vehicleType) {
     return "MOTORCYCLE".equals(vehicleType) || "BICYCLE".equals(vehicleType) ? "MOTORCYCLE" : "CAR";
+  }
+
+  /** Si el tipo tiene placa; en reglas antiguas sin el dato, la bicicleta no tiene y los demas si. */
+  static boolean requiresPlate(RatePlanRule rule) {
+    return rule.getRequiresPlate() != null ? rule.getRequiresPlate() : !"BICYCLE".equals(rule.getVehicleType());
   }
 
   private static String category(String value) {
@@ -330,7 +337,8 @@ public class PricingEngine {
       scale(rule.getLostTicketFee()),
       rule.isActive(),
       rule.getCategory() != null ? rule.getCategory() : baseCategory(rule.getVehicleType()),
-      !BASE_TYPES.contains(rule.getVehicleType())
+      !BASE_TYPES.contains(rule.getVehicleType()),
+      requiresPlate(rule)
     );
   }
 

@@ -40,4 +40,9 @@ public class RatePlanRule {
    */
   @Column(length = 20)
   private String category;
+  /**
+   * Si los vehiculos de este tipo tienen placa. Sin placa (bicicletas, patinetas...) se registran y se buscan
+   * por la cedula del dueño. Null en reglas antiguas: la bicicleta no tiene placa, los demas si.
+   */
+  private Boolean requiresPlate;
 }

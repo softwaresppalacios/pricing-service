@@ -46,7 +46,9 @@ public final class PricingDtos {
     @DecimalMin(value = "0.0", message = "El valor del ticket perdido no puede ser negativo") BigDecimal lostTicketFee,
     Boolean active,
     /** Solo para tipos agregados por el parqueadero: CAR (como carro) o MOTORCYCLE (como moto). */
-    String category
+    String category,
+    /** false = el tipo no tiene placa y se identifica por la cedula del dueño. Null = no cambia. */
+    Boolean requiresPlate
   ) {}
   /** Nuevo tipo de vehiculo con su tarifa. El codigo interno se genera a partir del nombre. */
   public record VehicleTypeCreateRequest(
@@ -58,7 +60,9 @@ public final class PricingDtos {
     @DecimalMin(value = "0.0", message = "El valor de la hora adicional no puede ser negativo") BigDecimal additionalHourAmount,
     @DecimalMin(value = "0.0", message = "El valor del día no puede ser negativo") BigDecimal dayAmount,
     boolean applyDailyCap,
-    @DecimalMin(value = "0.0", message = "El valor del ticket perdido no puede ser negativo") BigDecimal lostTicketFee
+    @DecimalMin(value = "0.0", message = "El valor del ticket perdido no puede ser negativo") BigDecimal lostTicketFee,
+    /** Si tiene placa; sin placa se registra con la cedula del dueño. Null = si tiene placa. */
+    Boolean requiresPlate
   ) {}
   public record RatePlanRuleResponse(
     Long id,
@@ -80,7 +84,9 @@ public final class PricingDtos {
     /** CAR (espacios de carro y llaves) o MOTORCYCLE (espacios de moto y cascos). */
     String category,
     /** true = tipo agregado por el parqueadero; false = uno de los 4 basicos. */
-    boolean custom
+    boolean custom,
+    /** false = no tiene placa: la entrada pide la cedula del dueño y se busca por ella. */
+    boolean requiresPlate
   ) {}
   public record RatePlanCatalogResponse(List<RatePlanRuleResponse> rules) {}
 }
