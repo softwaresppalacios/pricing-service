@@ -2,6 +2,7 @@ package com.sp.parking.pricing.web.dto;
 
 import com.sp.parking.pricing.domain.model.PricingModel;
 import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -9,6 +10,7 @@ import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 public final class PricingDtos {
@@ -48,8 +50,15 @@ public final class PricingDtos {
     /** Solo para tipos agregados por el parqueadero: CAR (como carro) o MOTORCYCLE (como moto). */
     String category,
     /** false = el tipo no tiene placa y se identifica por la cedula del dueño. Null = no cambia. */
-    Boolean requiresPlate
+    Boolean requiresPlate,
+    /** Espacios propios del tipo. Null = no cambia. */
+    @Min(value = 0, message = "Los espacios no pueden ser negativos") @Max(value = MAX_SPACES, message = "Máximo " + MAX_SPACES + " espacios por tipo de vehículo") Integer spaceCapacity,
+    /** Si deja las llaves en el tablero. Null = no cambia. */
+    Boolean usesKeySlot
   ) {}
+  public static final int MAX_SPACES = 500;
+  /** Espacios de cada tipo de vehiculo (codigo -> cantidad), desde la seccion de capacidad de Configuracion. */
+  public record SpaceCapacitiesRequest(@NotNull Map<String, Integer> capacities) {}
   /** Nuevo tipo de vehiculo con su tarifa. El codigo interno se genera a partir del nombre. */
   public record VehicleTypeCreateRequest(
     @NotBlank(message = "Ingresa el nombre del tipo de vehículo") @Size(max = 40, message = "El nombre es demasiado largo") String displayName,
@@ -62,7 +71,11 @@ public final class PricingDtos {
     boolean applyDailyCap,
     @DecimalMin(value = "0.0", message = "El valor del ticket perdido no puede ser negativo") BigDecimal lostTicketFee,
     /** Si tiene placa; sin placa se registra con la cedula del dueño. Null = si tiene placa. */
-    Boolean requiresPlate
+    Boolean requiresPlate,
+    /** Espacios propios del tipo. Null o 0 = sin espacios: entra sin espacio asignado. */
+    @Min(value = 0, message = "Los espacios no pueden ser negativos") @Max(value = MAX_SPACES, message = "Máximo " + MAX_SPACES + " espacios por tipo de vehículo") Integer spaceCapacity,
+    /** Si deja las llaves en el tablero. Null = como su categoria (como carro si, como moto no). */
+    Boolean usesKeySlot
   ) {}
   public record RatePlanRuleResponse(
     Long id,
@@ -86,7 +99,13 @@ public final class PricingDtos {
     /** true = tipo agregado por el parqueadero; false = uno de los 4 basicos. */
     boolean custom,
     /** false = no tiene placa: la entrada pide la cedula del dueño y se busca por ella. */
-    boolean requiresPlate
+    boolean requiresPlate,
+    /** Espacios propios configurados. Null = nunca configurado (carro y moto usan la capacidad antigua de la sede). */
+    Integer spaceCapacity,
+    /** Prefijo de los codigos de sus espacios (C01, P01, CA01...). */
+    String spacePrefix,
+    /** true = al entrar puede dejar las llaves en el tablero. */
+    boolean usesKeySlot
   ) {}
   public record RatePlanCatalogResponse(List<RatePlanRuleResponse> rules) {}
 }

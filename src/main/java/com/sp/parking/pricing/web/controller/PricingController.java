@@ -10,7 +10,11 @@ import com.sp.parking.pricing.web.dto.PricingDtos.*;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/pricing")
@@ -26,7 +30,8 @@ public class PricingController {
   public RatePlanRuleResponse createType(@RequestHeader("X-Tenant-Id") UUID tenantId, @Valid @RequestBody VehicleTypeCreateRequest request) {
     RatePlanRuleResponse created = pricingEngine.createType(tenantId, request);
     auditClient.record(tenantId, "VEHICLE_TYPE_CREATE", "TARIFF", created.displayName(),
-      "Tipo nuevo (" + ("MOTORCYCLE".equals(created.category()) ? "como moto" : "como carro") + ") · "
+      "Tipo nuevo · " + spacesText(created.spaceCapacity()) + (created.usesKeySlot() ? " · usa tablero de llaves" : "")
+        + ("MOTORCYCLE".equals(created.category()) ? " · usa casilleros de casco" : "") + " · "
         + (created.pricingModel() == com.sp.parking.pricing.domain.model.PricingModel.FLAT
           ? "Tarifa plana " + AuditClient.money(created.flatAmount())
           : "1a hora " + AuditClient.money(created.hourlyAmount()) + " · hora adicional " + AuditClient.money(created.additionalHourAmount())));
@@ -51,6 +56,25 @@ public class PricingController {
     RatePlanRuleResponse removed = pricingEngine.deactivateType(tenantId, vehicleType);
     auditClient.record(tenantId, "VEHICLE_TYPE_DELETE", "TARIFF", removed.displayName(), "Tipo de vehículo eliminado (el historial se conserva)");
     return removed;
+  }
+
+  /** Espacios propios de cada tipo de vehiculo; parking-operation-service crea o quita los espacios al consultarlos. */
+  @PutMapping("/spaces")
+  @RequireRole({"OWNER", "ADMIN"})
+  public RatePlanCatalogResponse updateSpaces(@RequestHeader("X-Tenant-Id") UUID tenantId, @Valid @RequestBody SpaceCapacitiesRequest request) {
+    Map<String, Integer> before = new HashMap<>();
+    pricingEngine.getRules(tenantId).rules().forEach(rule -> before.put(rule.vehicleType(), rule.spaceCapacity()));
+    RatePlanCatalogResponse saved = pricingEngine.updateSpaces(tenantId, request.capacities());
+    String changes = saved.rules().stream()
+      .filter(rule -> !Objects.equals(before.get(rule.vehicleType()), rule.spaceCapacity()))
+      .map(rule -> rule.displayName() + " " + spacesText(rule.spaceCapacity()))
+      .collect(Collectors.joining(" · "));
+    if (!changes.isEmpty()) auditClient.record(tenantId, "SPACES_UPDATE", "TARIFF", "Espacios por tipo", changes);
+    return saved;
+  }
+
+  private static String spacesText(Integer spaces) {
+    return spaces == null || spaces == 0 ? "sin espacios propios" : spaces + (spaces == 1 ? " espacio" : " espacios");
   }
 
   @PostMapping("/calculate")

@@ -57,8 +57,13 @@ public class PricingEngine {
    * Tipos de vehiculo del parqueadero con su tarifa: los 4 basicos (salvo los eliminados) y despues los
    * que agrego el parqueadero, en el orden en que se crearon.
    */
-  @Transactional(readOnly = true)
+  @Transactional
   public RatePlanCatalogResponse getRules(UUID tenantId) {
+    return new RatePlanCatalogResponse(activeRules(tenantId).stream().map(this::toResponse).toList());
+  }
+
+  /** Reglas activas en el orden del catalogo. Los tipos agregados sin prefijo de espacios (anteriores a este dato) lo reciben aqui. */
+  private List<RatePlanRule> activeRules(UUID tenantId) {
     Map<String, RatePlanRule> latest = latestByType(tenantId);
     List<RatePlanRule> catalog = new ArrayList<>();
     for (String base : BASE_TYPES) {
@@ -69,8 +74,44 @@ public class PricingEngine {
     latest.values().stream()
       .filter(rule -> rule.isActive() && !BASE_TYPES.contains(rule.getVehicleType()))
       .sorted(Comparator.comparing(RatePlanRule::getId))
-      .forEach(catalog::add);
-    return new RatePlanCatalogResponse(catalog.stream().map(this::toResponse).toList());
+      .forEach(rule -> {
+        if (rule.getSpacePrefix() == null || rule.getSpacePrefix().isBlank()) {
+          rule.setSpacePrefix(uniquePrefix(tenantId, rule.getDisplayName()));
+          ruleRepository.save(rule);
+        }
+        catalog.add(rule);
+      });
+    return catalog;
+  }
+
+  /**
+   * Espacios propios de cada tipo de vehiculo (seccion de capacidad de Configuracion). Solo cambia los tipos
+   * incluidos; un tipo basico que nunca se habia editado se guarda con su tarifa de ejemplo.
+   */
+  @Transactional
+  public RatePlanCatalogResponse updateSpaces(UUID tenantId, Map<String, Integer> capacities) {
+    Map<String, Integer> requested = new HashMap<>();
+    capacities.forEach((type, value) -> {
+      if (type == null || value == null) return;
+      if (value < 0 || value > com.sp.parking.pricing.web.dto.PricingDtos.MAX_SPACES) {
+        throw new ResponseStatusException(BAD_REQUEST, "Los espacios de cada tipo deben estar entre 0 y " + com.sp.parking.pricing.web.dto.PricingDtos.MAX_SPACES);
+      }
+      requested.put(type.trim().toUpperCase(), value);
+    });
+    List<RatePlanRule> active = activeRules(tenantId);
+    for (String type : requested.keySet()) {
+      if (active.stream().noneMatch(rule -> rule.getVehicleType().equals(type))) {
+        throw new ResponseStatusException(NOT_FOUND, "El tipo de vehículo " + type + " no existe o fue eliminado");
+      }
+    }
+    for (RatePlanRule rule : active) {
+      Integer value = requested.get(rule.getVehicleType());
+      if (value == null || value.equals(rule.getSpaceCapacity())) continue;
+      normalize(rule);
+      rule.setSpaceCapacity(value);
+      ruleRepository.save(rule);
+    }
+    return getRules(tenantId);
   }
 
   /** Agrega un tipo de vehiculo propio del parqueadero ("Camioneta", "Patineta"...) con su tarifa. */
@@ -98,6 +139,9 @@ public class PricingEngine {
       .rateIncreaseAmount(BigDecimal.ZERO)
       .lostTicketFee(scale(request.lostTicketFee()))
       .active(true)
+      .spaceCapacity(request.spaceCapacity() == null ? 0 : request.spaceCapacity())
+      .spacePrefix(uniquePrefix(tenantId, name))
+      .usesKeySlot(request.usesKeySlot() != null ? request.usesKeySlot() : "CAR".equals(category))
       .build();
     normalize(rule);
     return toResponse(ruleRepository.save(rule));
@@ -143,6 +187,11 @@ public class PricingEngine {
       rule.setCategory(category(request.category()));
     }
     if (request.requiresPlate() != null) rule.setRequiresPlate(request.requiresPlate());
+    if (request.spaceCapacity() != null) rule.setSpaceCapacity(request.spaceCapacity());
+    if (request.usesKeySlot() != null) rule.setUsesKeySlot(request.usesKeySlot());
+    if (!BASE_TYPES.contains(normalizedVehicleType) && (rule.getSpacePrefix() == null || rule.getSpacePrefix().isBlank())) {
+      rule.setSpacePrefix(uniquePrefix(tenantId, request.displayName()));
+    }
     rule.setVehicleType(normalizedVehicleType);
     rule.setDisplayName(request.displayName());
     rule.setPricingModel(request.pricingModel());
@@ -173,6 +222,44 @@ public class PricingEngine {
   /** Si el tipo tiene placa; en reglas antiguas sin el dato, la bicicleta no tiene y los demas si. */
   static boolean requiresPlate(RatePlanRule rule) {
     return rule.getRequiresPlate() != null ? rule.getRequiresPlate() : !"BICYCLE".equals(rule.getVehicleType());
+  }
+
+  /** Prefijos fijos de los espacios de los tipos basicos: Carro C01, Moto M01, carga Pesada P01, Bicicleta B01. */
+  static final Map<String, String> BASE_PREFIXES = Map.of("CAR", "C", "MOTORCYCLE", "M", "HEAVY", "P", "BICYCLE", "B");
+
+  static String spacePrefix(RatePlanRule rule) {
+    String base = BASE_PREFIXES.get(rule.getVehicleType());
+    if (base != null) return base;
+    return rule.getSpacePrefix() == null || rule.getSpacePrefix().isBlank() ? "X" : rule.getSpacePrefix();
+  }
+
+  /** Si deja llaves en el tablero; en reglas sin el dato, los que se parquean como carro si y los como moto no. */
+  static boolean usesKeySlot(RatePlanRule rule) {
+    if (rule.getUsesKeySlot() != null) return rule.getUsesKeySlot();
+    String category = rule.getCategory() != null ? rule.getCategory() : baseCategory(rule.getVehicleType());
+    return "CAR".equals(category);
+  }
+
+  /**
+   * Prefijo de 2 o 3 letras para los espacios de un tipo agregado, tomado de su nombre ("Camioneta" -> CA,
+   * "Cuatrimoto" -> CU si CA ya existe). Unico en el parqueadero, incluso frente a tipos eliminados; nunca es
+   * de una sola letra, asi que sus codigos (CA01) no chocan con los de los basicos (C01).
+   */
+  private String uniquePrefix(UUID tenantId, String displayName) {
+    String letters = Normalizer.normalize(displayName == null ? "" : displayName, Normalizer.Form.NFD)
+      .replaceAll("\\p{M}", "").toUpperCase().replaceAll("[^A-Z]", "");
+    if (letters.isEmpty()) letters = "X";
+    Set<String> used = new HashSet<>(BASE_PREFIXES.values());
+    ruleRepository.findByTenantIdOrderByIdAsc(tenantId).forEach(rule -> {
+      if (rule.getSpacePrefix() != null) used.add(rule.getSpacePrefix().toUpperCase());
+    });
+    char first = letters.charAt(0);
+    List<String> candidates = new ArrayList<>();
+    for (int i = 1; i < letters.length(); i++) candidates.add("" + first + letters.charAt(i));
+    if (letters.length() >= 3) candidates.add(letters.substring(0, 3));
+    for (char c = 'A'; c <= 'Z'; c++) candidates.add("" + first + c);
+    for (char c = 'A'; c <= 'Z'; c++) for (char d = 'A'; d <= 'Z'; d++) candidates.add("" + first + c + d);
+    return candidates.stream().filter(candidate -> !used.contains(candidate)).findFirst().orElse("X" + first);
   }
 
   private static String category(String value) {
@@ -338,7 +425,10 @@ public class PricingEngine {
       rule.isActive(),
       rule.getCategory() != null ? rule.getCategory() : baseCategory(rule.getVehicleType()),
       !BASE_TYPES.contains(rule.getVehicleType()),
-      requiresPlate(rule)
+      requiresPlate(rule),
+      rule.getSpaceCapacity(),
+      spacePrefix(rule),
+      usesKeySlot(rule)
     );
   }
 
